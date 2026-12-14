@@ -1,0 +1,59 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Plant twin</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#e9eef1;color:#172b36;font:15px 'IBM Plex Sans',sans-serif}
+main{max-width:1000px;margin:auto;padding:20px}
+.row{display:flex;gap:12px;flex-wrap:wrap}.row>*{flex:1;min-width:200px}
+section,.card{background:#fff;border:1px solid #c5d1d8;border-radius:4px;padding:14px;margin-top:14px}
+.card{cursor:pointer;text-align:left;font:inherit;color:inherit;border-top:6px solid #2f855a}
+.Warning{border-top-color:#d69e2e}.Critical,.Failed{border-top-color:#c53030}.Syncing{border-top-color:#718096}
+.on{outline:3px solid #1d5f8a}.big{font-size:30px;font-weight:600}
+svg{width:100%;height:90px;background:#f4f7f8}
+button.act{background:#1d5f8a;color:#fff;border:0;border-radius:4px;padding:9px 14px;margin:6px 6px 0 0;cursor:pointer}
+label{display:block;margin:8px 0}input{width:100%}
+table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid #dde5e9;text-align:left}.scroll{overflow-x:auto}
+</style><div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script>
+const h=React.createElement,{useState,useEffect}=React;
+const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:b&&JSON.stringify(b)}).then(r=>r.json());
+function Chart({data,k,label}){
+  const v=data.map(d=>d[k]),lo=Math.min(...v),hi=Math.max(...v);
+  const pts=v.map((y,i)=>`${i/Math.max(1,v.length-1)*300},${85-(y-lo)/(hi-lo||1)*80}`).join(' ');
+  return h('div',null,h('p',null,`${label}: ${v.at(-1).toFixed(1)}`),
+    h('svg',{viewBox:'0 0 300 90',preserveAspectRatio:'none'},h('polyline',{points:pts,fill:'none',stroke:'#1d5f8a',strokeWidth:2})));
+}
+function WhatIf({m}){
+  const [s,set]=useState({load:m.latest.load||70,speed:m.latest.speed||100,cooling:m.latest.cooling});
+  const [r,setR]=useState(null);
+  const slider=(k,label,a,b)=>h('label',null,`${label}: ${Math.round(s[k])}%`,
+    h('input',{type:'range',min:a,max:b,value:s[k],onChange:e=>{set({...s,[k]:+e.target.value});setR(null)}}));
+  return h('section',null,h('h2',null,'What-if simulation'),
+    slider('load','Load',30,100),slider('speed','Speed',50,130),slider('cooling','Cooling',30,100),
+    h('button',{className:'act',onClick:()=>post('/api/whatif/'+m.id,s).then(setR)},'Simulate'),
+    h('button',{className:'act',onClick:()=>post('/api/settings/'+m.id,s)},'Apply to machine'),
+    r&&r.scenario&&h('div',{className:'scroll'},h('table',null,h('tbody',null,
+      h('tr',null,['','Hours to failure','Output in next week','Fails within a week?'].map(x=>h('th',{key:x},x))),
+      ['current','scenario'].map(k=>h('tr',{key:k},h('td',null,k),h('td',null,r[k].hours_to_failure),h('td',null,r[k].week_output),h('td',null,r[k].fails_this_week?'Yes':'No')))))));
+}
+function App(){
+  const [d,setD]=useState(null),[sel,setSel]=useState('cnc'),[err,setErr]=useState(false);
+  useEffect(()=>{const f=()=>fetch('/api/state').then(r=>r.json()).then(x=>{setD(x);setErr(false)}).catch(()=>setErr(true));f();const t=setInterval(f,1000);return()=>clearInterval(t)},[]);
+  if(!d||!d.machines.length)return h('main',null,'Connecting to the plant…');
+  const m=d.machines.find(x=>x.id===sel)||d.machines[0];
+  return h('main',null,h('h1',null,'Plant digital twin'),
+    h('p',null,err?'Connection lost. Check that the server is running.':`Live, 1 second = 1 machine hour. ${d.mqtt?'MQTT telemetry.':'In-process telemetry.'} Model error on unseen data: ±${d.mae} h (predictions capped at 500).`),
+    h('div',{className:'row'},d.machines.map(x=>h('button',{key:x.id,className:`card ${x.status} ${x.id===m.id?'on':''}`,onClick:()=>setSel(x.id)},
+      h('div',null,x.name),h('div',{className:'big'},x.health+'%'),h('div',null,`${x.status}, about ${x.rul} h left`)))),
+    h('section',null,h('h2',null,m.name),h('p',null,`${m.advice}. Failure risk in 48 h: ${m.risk}%`),
+      h('div',{className:'row'},[['temperature','Temperature °C'],['vibration','Vibration mm/s'],['current','Current A']].map(([k,l])=>h(Chart,{key:k,k,label:l,data:m.history}))),
+      h('button',{className:'act',onClick:()=>post('/api/service/'+m.id)},'Perform maintenance')),
+    h(WhatIf,{m,key:m.id}),
+    h('section',null,h('h2',null,'Analytics report'),h('div',{className:'scroll'},h('table',null,h('tbody',null,
+      h('tr',null,['Machine','Run hours','Downtime h','Services','Output units'].map(x=>h('th',{key:x},x))),
+      d.machines.map(x=>h('tr',{key:x.id},[x.name,x.hours,x.downtime,x.services,x.output].map((v,i)=>h('td',{key:i},v))))))),
+      h('p',null,h('a',{href:'/api/report.csv'},'Download CSV report'))));
+}
+ReactDOM.createRoot(document.getElementById('root')).render(h(App));
+</script></html>
