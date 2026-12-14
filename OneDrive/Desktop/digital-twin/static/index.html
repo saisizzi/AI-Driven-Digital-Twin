@@ -1,59 +1,382 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Plant twin</title>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
-<style>
-body{margin:0;background:#e9eef1;color:#172b36;font:15px 'IBM Plex Sans',sans-serif}
-main{max-width:1000px;margin:auto;padding:20px}
-.row{display:flex;gap:12px;flex-wrap:wrap}.row>*{flex:1;min-width:200px}
-section,.card{background:#fff;border:1px solid #c5d1d8;border-radius:4px;padding:14px;margin-top:14px}
-.card{cursor:pointer;text-align:left;font:inherit;color:inherit;border-top:6px solid #2f855a}
-.Warning{border-top-color:#d69e2e}.Critical,.Failed{border-top-color:#c53030}.Syncing{border-top-color:#718096}
-.on{outline:3px solid #1d5f8a}.big{font-size:30px;font-weight:600}
-svg{width:100%;height:90px;background:#f4f7f8}
-button.act{background:#1d5f8a;color:#fff;border:0;border-radius:4px;padding:9px 14px;margin:6px 6px 0 0;cursor:pointer}
-label{display:block;margin:8px 0}input{width:100%}
-table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid #dde5e9;text-align:left}.scroll{overflow-x:auto}
-</style><div id="root"></div>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
-<script>
-const h=React.createElement,{useState,useEffect}=React;
-const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:b&&JSON.stringify(b)}).then(r=>r.json());
-function Chart({data,k,label}){
-  const v=data.map(d=>d[k]),lo=Math.min(...v),hi=Math.max(...v);
-  const pts=v.map((y,i)=>`${i/Math.max(1,v.length-1)*300},${85-(y-lo)/(hi-lo||1)*80}`).join(' ');
-  return h('div',null,h('p',null,`${label}: ${v.at(-1).toFixed(1)}`),
-    h('svg',{viewBox:'0 0 300 90',preserveAspectRatio:'none'},h('polyline',{points:pts,fill:'none',stroke:'#1d5f8a',strokeWidth:2})));
-}
-function WhatIf({m}){
-  const [s,set]=useState({load:m.latest.load||70,speed:m.latest.speed||100,cooling:m.latest.cooling});
-  const [r,setR]=useState(null);
-  const slider=(k,label,a,b)=>h('label',null,`${label}: ${Math.round(s[k])}%`,
-    h('input',{type:'range',min:a,max:b,value:s[k],onChange:e=>{set({...s,[k]:+e.target.value});setR(null)}}));
-  return h('section',null,h('h2',null,'What-if simulation'),
-    slider('load','Load',30,100),slider('speed','Speed',50,130),slider('cooling','Cooling',30,100),
-    h('button',{className:'act',onClick:()=>post('/api/whatif/'+m.id,s).then(setR)},'Simulate'),
-    h('button',{className:'act',onClick:()=>post('/api/settings/'+m.id,s)},'Apply to machine'),
-    r&&r.scenario&&h('div',{className:'scroll'},h('table',null,h('tbody',null,
-      h('tr',null,['','Hours to failure','Output in next week','Fails within a week?'].map(x=>h('th',{key:x},x))),
-      ['current','scenario'].map(k=>h('tr',{key:k},h('td',null,k),h('td',null,r[k].hours_to_failure),h('td',null,r[k].week_output),h('td',null,r[k].fails_this_week?'Yes':'No')))))));
-}
-function App(){
-  const [d,setD]=useState(null),[sel,setSel]=useState('cnc'),[err,setErr]=useState(false);
-  useEffect(()=>{const f=()=>fetch('/api/state').then(r=>r.json()).then(x=>{setD(x);setErr(false)}).catch(()=>setErr(true));f();const t=setInterval(f,1000);return()=>clearInterval(t)},[]);
-  if(!d||!d.machines.length)return h('main',null,'Connecting to the plant…');
-  const m=d.machines.find(x=>x.id===sel)||d.machines[0];
-  return h('main',null,h('h1',null,'Plant digital twin'),
-    h('p',null,err?'Connection lost. Check that the server is running.':`Live, 1 second = 1 machine hour. ${d.mqtt?'MQTT telemetry.':'In-process telemetry.'} Model error on unseen data: ±${d.mae} h (predictions capped at 500).`),
-    h('div',{className:'row'},d.machines.map(x=>h('button',{key:x.id,className:`card ${x.status} ${x.id===m.id?'on':''}`,onClick:()=>setSel(x.id)},
-      h('div',null,x.name),h('div',{className:'big'},x.health+'%'),h('div',null,`${x.status}, about ${x.rul} h left`)))),
-    h('section',null,h('h2',null,m.name),h('p',null,`${m.advice}. Failure risk in 48 h: ${m.risk}%`),
-      h('div',{className:'row'},[['temperature','Temperature °C'],['vibration','Vibration mm/s'],['current','Current A']].map(([k,l])=>h(Chart,{key:k,k,label:l,data:m.history}))),
-      h('button',{className:'act',onClick:()=>post('/api/service/'+m.id)},'Perform maintenance')),
-    h(WhatIf,{m,key:m.id}),
-    h('section',null,h('h2',null,'Analytics report'),h('div',{className:'scroll'},h('table',null,h('tbody',null,
-      h('tr',null,['Machine','Run hours','Downtime h','Services','Output units'].map(x=>h('th',{key:x},x))),
-      d.machines.map(x=>h('tr',{key:x.id},[x.name,x.hours,x.downtime,x.services,x.output].map((v,i)=>h('td',{key:i},v))))))),
-      h('p',null,h('a',{href:'/api/report.csv'},'Download CSV report'))));
-}
-ReactDOM.createRoot(document.getElementById('root')).render(h(App));
-</script></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101b2d">
+  <title>ForgeTwin | Manufacturing intelligence</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root{font-family:"DM Sans",sans-serif;color:#182538;background:#f3f6fa;font-synthesis:none;text-rendering:optimizeLegibility;--navy:#101b2d;--navy2:#18263c;--muted:#758196;--line:#e7ebf1;--blue:#3578f6;--green:#14966a;--amber:#d28a22;--red:#d34d55}
+    *{box-sizing:border-box}
+    body{margin:0;min-width:320px}
+    button,input{font:inherit}
+    button{cursor:pointer}
+    .shell{min-height:100vh}
+    .sidebar{position:fixed;inset:0 auto 0 0;width:236px;background:var(--navy);color:#eaf0fa;padding:25px 16px;display:flex;flex-direction:column;z-index:3}
+    .brand{display:flex;align-items:center;gap:11px;padding:0 10px 31px;font:700 19px "Space Grotesk",sans-serif;letter-spacing:-.5px}
+    .brand-mark{width:34px;height:34px;border-radius:11px;background:linear-gradient(145deg,#65a6ff,#3677f5);display:grid;place-items:center;color:#fff;font-size:17px}
+    .brand em{font-style:normal;color:#81aaff}
+    .nav-label{padding:10px 11px;color:#77869c;text-transform:uppercase;letter-spacing:1.2px;font-size:10px;font-weight:700}
+    .nav-item{border:0;background:transparent;color:#aab5c7;text-align:left;padding:11px;border-radius:8px;margin:2px 0;display:flex;align-items:center;gap:11px;font-size:13px}
+    .nav-item.active,.nav-item:hover{background:#202f47;color:#fff}
+    .nav-icon{width:18px;text-align:center;font-size:15px}
+    .sidebar-bottom{margin-top:auto}
+    .system-card{margin:10px 4px 0;padding:13px;border:1px solid #293951;background:#17263a;border-radius:10px;color:#bdc9da;font-size:11px;line-height:1.6}
+    .system-card strong{display:block;color:#f1f5fb;font-size:12px;margin-bottom:4px}
+    .main{margin-left:236px;min-height:100vh}
+    .topbar{height:68px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 34px;position:sticky;top:0;z-index:2}
+    .crumb{color:#8b96a8;font-size:12px}.crumb b{color:#26354b;font-weight:600}
+    .top-right{display:flex;align-items:center;gap:17px;color:#748096;font-size:12px}
+    .live-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#20b37d;margin-right:6px;box-shadow:0 0 0 3px #e3f7ef}
+    .avatar{width:31px;height:31px;border-radius:50%;background:#e8efff;color:#3e6dc2;display:grid;place-items:center;font-size:11px;font-weight:700}
+    .content{max-width:1460px;margin:0 auto;padding:29px 34px 46px}
+    .page-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;margin-bottom:22px}
+    h1,h2,h3,p{margin-top:0}
+    h1{font:600 25px "Space Grotesk",sans-serif;letter-spacing:-.7px;margin-bottom:5px;color:#17253a}
+    .subtitle{font-size:12px;color:var(--muted);margin:0}
+    .heading-actions{display:flex;gap:9px}
+    .button{border:1px solid #dfe5ee;background:white;color:#435169;padding:9px 13px;border-radius:7px;font-size:11px;font-weight:600;transition:.16s}
+    .button:hover{border-color:#aab8cb;background:#f9fbfe}
+    .button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+    .button.primary:hover{background:#2569e8}
+    .button:disabled{opacity:.55;cursor:wait}
+    .notice{display:none;border-radius:8px;padding:11px 14px;margin-bottom:15px;font-size:12px}
+    .notice.show{display:block}.notice.error{background:#fff0f0;color:#a9323b;border:1px solid #f4d0d2}.notice.success{background:#ebfaf3;color:#14764f;border:1px solid #cceedd}
+    .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:19px}
+    .panel,.kpi{background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 2px 8px rgba(27,43,69,.025)}
+    .kpi{padding:16px 18px;position:relative;overflow:hidden}
+    .kpi-label{color:#7b879a;font-size:11px;display:flex;align-items:center;justify-content:space-between}
+    .kpi-value{font:600 24px "Space Grotesk",sans-serif;letter-spacing:-.6px;margin:10px 0 4px;color:#17253a}
+    .kpi-foot{color:#8c97a8;font-size:10px}
+    .kpi-icon{position:absolute;right:17px;top:15px;width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:#edf3ff;color:#4b7fda;font-size:14px}
+    .grid-main{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(280px,.85fr);gap:15px;margin-bottom:15px}
+    .panel{padding:18px}
+    .panel-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:15px}
+    h2{font:600 14px "Space Grotesk",sans-serif;margin-bottom:4px;color:#1b2a3e}
+    .panel-sub{font-size:10px;color:#8a95a6;margin:0}
+    .badge{display:inline-flex;align-items:center;border-radius:20px;padding:5px 9px;font-size:10px;font-weight:700;white-space:nowrap;background:#eaf8f1;color:#16865f}
+    .badge.warning{background:#fff6e8;color:#ad6d10}.badge.critical,.badge.failed{background:#fff0f0;color:#bd4048}.badge.syncing{background:#eef1f5;color:#68768a}
+    .asset-list{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+    .asset{border:1px solid var(--line);border-radius:8px;padding:12px 11px;background:#fff;text-align:left;color:inherit;min-width:0;transition:.16s}
+    .asset:hover{border-color:#bac9df;transform:translateY(-1px)}
+    .asset.selected{border-color:#6d9cff;box-shadow:0 0 0 2px #eaf1ff;background:#fbfdff}
+    .asset-top{display:flex;align-items:center;justify-content:space-between;gap:4px}
+    .asset-icon{width:29px;height:29px;border-radius:8px;background:#eff4ff;display:grid;place-items:center;font-size:15px}
+    .asset-name{font-weight:600;font-size:11px;margin:11px 0 3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .asset-id{color:#98a2b1;font-size:9px}
+    .asset-health{display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:10px;color:#788497}
+    .asset-health strong{font:600 16px "Space Grotesk",sans-serif;color:#233249}
+    .meter{height:4px;background:#edf0f4;border-radius:9px;margin-top:7px;overflow:hidden}
+    .meter span{display:block;height:100%;border-radius:9px;background:#23a77a}
+    .meter span.warn{background:#e2a53a}.meter span.bad{background:#dc5d62}
+    .equipment-panel{margin-bottom:15px}
+    .detail-layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(220px,.7fr);gap:15px}
+    .chart-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px}
+    .chart-card{border:1px solid #edf0f4;border-radius:8px;padding:11px 10px 8px;min-width:0}
+    .chart-title{display:flex;justify-content:space-between;gap:5px;color:#788497;font-size:9px}
+    .chart-title strong{color:#27364c;font-size:11px}
+    .chart-card svg{display:block;width:100%;height:68px;margin-top:10px;overflow:visible}
+    .chart-foot{font-size:9px;color:#9aa3b0;display:flex;justify-content:space-between}
+    .sensor-list{display:grid;gap:0}
+    .sensor-row{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid #f0f2f6;font-size:10px;color:#7f8a9b}
+    .sensor-row:last-child{border-bottom:0}
+    .sensor-row strong{color:#29394f;font-size:11px}
+    .advice{background:#f3f7ff;border:1px solid #e4edff;border-radius:8px;padding:11px;margin-top:12px;color:#5271a5;font-size:10px;line-height:1.5}
+    .advice strong{display:block;color:#35588f;margin-bottom:3px}
+    .risk-track{height:6px;background:#edf0f4;border-radius:8px;margin:9px 0 5px}
+    .risk-track span{height:100%;display:block;border-radius:8px;background:#25a374}
+    .risk-track span.mid{background:#e1a032}.risk-track span.high{background:#d94f56}
+    .split-panels{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:15px;margin-bottom:15px}
+    .scenario-controls{display:grid;grid-template-columns:1fr 1fr;gap:3px 14px}
+    .range-label{display:block;color:#758196;font-size:10px;margin:8px 0}
+    .range-value{float:right;color:#2d3e56;font-weight:700}
+    input[type=range]{width:100%;height:4px;accent-color:var(--blue);display:block;margin-top:9px}
+    .scenario-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+    .result-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px}
+    .result-box{background:#f6f8fb;border-radius:7px;padding:10px}
+    .result-box span{display:block;font-size:9px;color:#8490a2;margin-bottom:5px}
+    .result-box strong{font:600 14px "Space Grotesk",sans-serif;color:#26364b}
+    .result-caption{font-size:9px;color:#99a2b0;margin:10px 0 0}
+    .table-wrap{overflow-x:auto}
+    table{width:100%;border-collapse:collapse;white-space:nowrap}
+    th{text-align:left;color:#8994a5;font-size:9px;font-weight:600;padding:9px 10px;border-bottom:1px solid #edf0f4}
+    td{padding:11px 10px;border-bottom:1px solid #f0f2f6;font-size:10px;color:#56647a}
+    tr:last-child td{border-bottom:0}
+    .table-machine{font-weight:600;color:#29394f}
+    .table-status{font-size:9px;font-weight:700}
+    .status-Healthy{color:#16865f}.status-Warning{color:#ad6d10}.status-Critical,.status-Failed{color:#bd4048}.status-Syncing{color:#68768a}
+    .report-panel{margin-bottom:15px}
+    .empty-result{font-size:10px;color:#99a2b0;margin-top:12px}
+    .footer{font-size:9px;color:#a0a9b6;text-align:center;padding:11px 0}
+    .mobile-brand{display:none}
+    @media(max-width:1180px){.asset-list{grid-template-columns:repeat(2,minmax(0,1fr))}.grid-main{grid-template-columns:minmax(0,1.4fr) minmax(240px,.8fr)}}
+    @media(max-width:900px){.sidebar{width:65px;padding:20px 9px}.brand{justify-content:center;padding:0 0 26px}.brand-name,.nav-label,.nav-text,.system-card{display:none}.nav-item{justify-content:center;padding:12px 0}.nav-icon{font-size:17px}.main{margin-left:65px}.topbar{padding:0 22px}.content{padding:24px 22px}.grid-main{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    @media(max-width:620px){.topbar{height:58px;padding:0 14px}.top-right{gap:9px}.top-right .source-label{display:none}.content{padding:20px 13px 30px}.page-heading{display:block}.heading-actions{margin-top:14px}.kpis{gap:8px}.kpi{padding:13px}.kpi-value{font-size:21px}.asset-list{grid-template-columns:repeat(2,minmax(0,1fr))}.detail-layout{grid-template-columns:1fr}.chart-grid{grid-template-columns:1fr}.chart-card svg{height:76px}.split-panels{grid-template-columns:1fr}.scenario-controls{grid-template-columns:1fr 1fr}.result-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.result-box{padding:8px}.result-box strong{font-size:12px}.topbar .crumb{font-size:10px}}
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+  <script>
+    const h = React.createElement;
+    const {useEffect, useState} = React;
+    const icons = {cnc:"⚙",press:"▤",conveyor:"⇢",pump:"◉"};
+
+    async function request(url, options) {
+      const response = await fetch(url, options);
+      if (!response.ok) {
+        let detail = "Request failed (" + response.status + ")";
+        try {
+          const body = await response.json();
+          detail = body.detail || detail;
+        } catch (_) {}
+        throw new Error(detail);
+      }
+      return response.json();
+    }
+
+    function Notice({notice}) {
+      if (!notice) return null;
+      return h("div", {className:"notice show " + notice.type, role:"status"}, notice.message);
+    }
+
+    function Badge({status}) {
+      return h("span", {className:"badge " + status.toLowerCase()}, status);
+    }
+
+    function Chart({data, field, title, unit, color}) {
+      const values = data.map(row => Number(row[field])).filter(Number.isFinite);
+      const latest = values.length ? values[values.length - 1] : 0;
+      const low = Math.min(...values), high = Math.max(...values);
+      const points = values.map((value, index) => {
+        const x = values.length < 2 ? 150 : index / (values.length - 1) * 296 + 2;
+        const y = values.length < 2 ? 34 : 62 - ((value - low) / (high - low || 1)) * 52;
+        return x + "," + y;
+      }).join(" ");
+      return h("div", {className:"chart-card"},
+        h("div", {className:"chart-title"}, h("span", null, title), h("strong", null, latest.toFixed(1) + " " + unit)),
+        h("svg", {viewBox:"0 0 300 70", preserveAspectRatio:"none", role:"img", "aria-label":title + " trend"},
+          h("path", {d:"M0 64 H300", stroke:"#edf0f4", strokeWidth:"1", fill:"none"}),
+          values.length > 1 && h("polyline", {points, fill:"none", stroke:color, strokeWidth:"2.5", strokeLinecap:"round", strokeLinejoin:"round"})),
+        h("div", {className:"chart-foot"}, h("span", null, values.length ? "Recent readings" : "Waiting for telemetry"), h("span", null, values.length + " samples")));
+    }
+
+    function Kpi({label, value, foot, icon}) {
+      return h("section", {className:"kpi"},
+        h("span", {className:"kpi-icon"}, icon),
+        h("div", {className:"kpi-label"}, label),
+        h("div", {className:"kpi-value"}, value),
+        h("div", {className:"kpi-foot"}, foot));
+    }
+
+    function Assets({machines, selected, onSelect}) {
+      return h("div", {className:"asset-list"}, machines.map(machine => {
+        const healthClass = machine.health < 30 ? "bad" : machine.health < 60 ? "warn" : "";
+        return h("button", {key:machine.id, className:"asset" + (selected === machine.id ? " selected" : ""), onClick:() => onSelect(machine.id)},
+          h("div", {className:"asset-top"},
+            h("span", {className:"asset-icon"}, icons[machine.id] || "⚙"),
+            h(Badge, {status:machine.status})),
+          h("div", {className:"asset-name"}, machine.name),
+          h("div", {className:"asset-id"}, "ASSET / " + machine.id.toUpperCase()),
+          h("div", {className:"asset-health"}, h("span", null, "Health score"), h("strong", null, machine.health + "%")),
+          h("div", {className:"meter"}, h("span", {className:healthClass, style:{width:machine.health + "%"}})));
+      }));
+    }
+
+    function EquipmentDetail({machine, onService, busy}) {
+      const latest = machine.latest;
+      const riskClass = machine.risk >= 50 ? "high" : machine.risk >= 20 ? "mid" : "";
+      return h("section", {className:"panel equipment-panel"},
+        h("div", {className:"panel-head"},
+          h("div", null, h("h2", null, machine.name), h("p", {className:"panel-sub"}, "Live twin · " + machine.hours.toLocaleString() + " operating hours")),
+          h(Badge, {status:machine.status})),
+        h("div", {className:"detail-layout"},
+          h("div", {className:"chart-grid"},
+            h(Chart, {data:machine.history, field:"temperature", title:"Temperature", unit:"°C", color:"#e38a4d"}),
+            h(Chart, {data:machine.history, field:"vibration", title:"Vibration", unit:"mm/s", color:"#7d68df"}),
+            h(Chart, {data:machine.history, field:"current", title:"Current", unit:"A", color:"#347cf3"})),
+          h("div", null,
+            h("div", {className:"sensor-list"},
+              h("div", {className:"sensor-row"}, h("span", null, "Predicted useful life"), h("strong", null, machine.rul + " h")),
+              h("div", {className:"sensor-row"}, h("span", null, "Failure risk · next 48 h"), h("strong", null, machine.risk + "%")),
+              h("div", {className:"risk-track"}, h("span", {className:riskClass, style:{width:Math.max(3, machine.risk) + "%"}})),
+              h("div", {className:"sensor-row"}, h("span", null, "Load / speed"), h("strong", null, Number(latest.load).toFixed(0) + "% / " + Number(latest.speed).toFixed(0) + " rpm")),
+              h("div", {className:"sensor-row"}, h("span", null, "Cooling setpoint"), h("strong", null, Number(latest.cooling).toFixed(0) + "%"))),
+            h("div", {className:"advice"}, h("strong", null, "Recommended action"), machine.advice),
+            h("button", {className:"button", style:{marginTop:"10px"}, onClick:onService, disabled:busy}, busy ? "Recording service…" : "✓  Record maintenance"))));
+    }
+
+    function WhatIf({machine, setNotice}) {
+      const [settings, setSettings] = useState({load:machine.latest.load || 70, speed:machine.latest.speed || 100, cooling:machine.latest.cooling || 70});
+      const [result, setResult] = useState(null);
+      const [busy, setBusy] = useState(false);
+      useEffect(() => {
+        setSettings({load:machine.latest.load || 70, speed:machine.latest.speed || 100, cooling:machine.latest.cooling || 70});
+        setResult(null);
+      }, [machine.id]);
+      function change(key, value) {
+        setSettings(current => ({...current, [key]:Number(value)}));
+        setResult(null);
+      }
+      async function simulate(apply) {
+        setBusy(true);
+        setNotice(null);
+        try {
+          if (apply) {
+            await request("/api/settings/" + machine.id, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(settings)});
+            setNotice({type:"success", message:"Operating settings applied to " + machine.name + "."});
+          } else {
+            setResult(await request("/api/whatif/" + machine.id, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(settings)}));
+          }
+        } catch (error) {
+          setNotice({type:"error", message:error.message});
+        } finally {
+          setBusy(false);
+        }
+      }
+      const slider = (key, label, min, max, suffix) => h("label", {className:"range-label", key},
+        label, h("span", {className:"range-value"}, settings[key] + suffix),
+        h("input", {type:"range", min, max, value:settings[key], onChange:event => change(key, event.target.value), "aria-label":label}));
+      return h("section", {className:"panel"},
+        h("div", {className:"panel-head"}, h("div", null, h("h2", null, "What-if workbench"), h("p", {className:"panel-sub"}, "Test virtual operating conditions before applying them"))),
+        h("div", {className:"scenario-controls"},
+          slider("load", "Production load", 30, 100, "%"),
+          slider("speed", "Operating speed", 50, 130, " rpm"),
+          slider("cooling", "Cooling capacity", 30, 100, "%")),
+        h("div", {className:"scenario-actions"},
+          h("button", {className:"button primary", onClick:() => simulate(false), disabled:busy}, busy ? "Working…" : "Run simulation"),
+          h("button", {className:"button", onClick:() => simulate(true), disabled:busy}, "Apply settings")),
+        result ? h(React.Fragment, null,
+          h("div", {className:"result-grid"},
+            h("div", {className:"result-box"}, h("span", null, "CURRENT · HOURS TO FAILURE"), h("strong", null, result.current.hours_to_failure.toLocaleString() + " h")),
+            h("div", {className:"result-box"}, h("span", null, "SCENARIO · HOURS TO FAILURE"), h("strong", null, result.scenario.hours_to_failure.toLocaleString() + " h")),
+            h("div", {className:"result-box"}, h("span", null, "CURRENT · WEEKLY OUTPUT"), h("strong", null, result.current.week_output.toLocaleString() + " units")),
+            h("div", {className:"result-box"}, h("span", null, "SCENARIO · WEEKLY OUTPUT"), h("strong", null, result.scenario.week_output.toLocaleString() + " units")),
+            h("div", {className:"result-box"}, h("span", null, "FAILS WITHIN 168 H"), h("strong", null, result.scenario.fails_this_week ? "Yes" : "No"))),
+          h("p", {className:"result-caption"}, "Virtual estimate based on the simulator's wear equation and a 168-hour planning horizon; this does not change the live twin.")) :
+          h("p", {className:"empty-result"}, "Adjust the sliders and run a simulation to compare the scenario with current settings."));
+    }
+
+    function Analytics({machines}) {
+      return h("section", {className:"panel report-panel"},
+        h("div", {className:"panel-head"},
+          h("div", null, h("h2", null, "Operations report"), h("p", {className:"panel-sub"}, "Cumulative simulator metrics for this server session")),
+          h("a", {className:"button", href:"/api/report.csv", style:{textDecoration:"none"}}, "↓  Export CSV")),
+        h("div", {className:"table-wrap"},
+          h("table", null,
+            h("thead", null, h("tr", null, ["Asset", "Status", "Health", "RUL", "Risk", "Run hours", "Downtime", "Services", "Output"].map(label => h("th", {key:label}, label)))),
+            h("tbody", null, machines.map(machine => h("tr", {key:machine.id},
+              h("td", {className:"table-machine"}, machine.name),
+              h("td", {className:"table-status status-" + machine.status}, machine.status),
+              h("td", null, machine.health + "%"),
+              h("td", null, machine.rul + " h"),
+              h("td", null, machine.risk + "%"),
+              h("td", null, machine.hours.toLocaleString()),
+              h("td", null, machine.downtime.toLocaleString() + " h"),
+              h("td", null, machine.services),
+              h("td", null, machine.output.toLocaleString())))))));
+    }
+
+    function App() {
+      const [data, setData] = useState(null);
+      const [selected, setSelected] = useState("cnc");
+      const [error, setError] = useState("");
+      const [notice, setNotice] = useState(null);
+      const [servicing, setServicing] = useState(false);
+      useEffect(() => {
+        let active = true;
+        async function refresh() {
+          try {
+            const state = await request("/api/state");
+            if (active) { setData(state); setError(""); }
+          } catch (failure) {
+            if (active) setError(failure.message || "Unable to connect to the digital twin.");
+          }
+        }
+        refresh();
+        const timer = setInterval(refresh, 1500);
+        return () => { active = false; clearInterval(timer); };
+      }, []);
+      async function service(machine) {
+        setServicing(true);
+        setNotice(null);
+        try {
+          await request("/api/service/" + machine.id, {method:"POST"});
+          setNotice({type:"success", message:"Maintenance recorded for " + machine.name + "; estimated wear has been reset."});
+        } catch (failure) {
+          setNotice({type:"error", message:failure.message});
+        } finally {
+          setServicing(false);
+        }
+      }
+      const machines = data ? data.machines : [];
+      const machine = machines.find(item => item.id === selected) || machines[0];
+      const attention = machines.filter(item => item.status === "Warning" || item.status === "Critical" || item.status === "Failed").length;
+      const averageHealth = machines.length ? Math.round(machines.reduce((sum, item) => sum + item.health, 0) / machines.length) : 0;
+      const totalOutput = machines.reduce((sum, item) => sum + item.output, 0);
+      const totalHours = machines.reduce((sum, item) => sum + item.hours, 0);
+      if (!data) return h("div", {className:"shell"},
+        h("aside", {className:"sidebar"}, h("div", {className:"brand"}, h("span", {className:"brand-mark"}, "F"), h("span", {className:"brand-name"}, "Forge", h("em", null, "Twin")))),
+        h("main", {className:"main"}, h("header", {className:"topbar"}, h("div", {className:"crumb"}, "Workspace / ", h("b", null, "Overview"))),
+          h("div", {className:"content"}, h(Notice, {notice:error ? {type:"error", message:error} : {type:"success", message:"Connecting to the live factory twin…"}}))));
+      return h("div", {className:"shell"},
+        h("aside", {className:"sidebar"},
+          h("div", {className:"brand"}, h("span", {className:"brand-mark"}, "F"), h("span", {className:"brand-name"}, "Forge", h("em", null, "Twin"))),
+          h("div", {className:"nav-label"}, "Workspace"),
+          h("button", {className:"nav-item active"}, h("span", {className:"nav-icon"}, "▦"), h("span", {className:"nav-text"}, "Plant overview")),
+          h("button", {className:"nav-item", onClick:() => document.getElementById("equipment").scrollIntoView({behavior:"smooth"})}, h("span", {className:"nav-icon"}, "⚙"), h("span", {className:"nav-text"}, "Equipment twins")),
+          h("button", {className:"nav-item", onClick:() => document.getElementById("workbench").scrollIntoView({behavior:"smooth"})}, h("span", {className:"nav-icon"}, "◈"), h("span", {className:"nav-text"}, "What-if simulation")),
+          h("button", {className:"nav-item", onClick:() => document.getElementById("reports").scrollIntoView({behavior:"smooth"})}, h("span", {className:"nav-icon"}, "▤"), h("span", {className:"nav-text"}, "Reports")),
+          h("div", {className:"sidebar-bottom"}, h("div", {className:"nav-label"}, "Platform"),
+            h("button", {className:"nav-item"}, h("span", {className:"nav-icon"}, "ⓘ"), h("span", {className:"nav-text"}, "About this demo")),
+            h("div", {className:"system-card"}, h("strong", null, "Twin engine online"), data.mqtt ? "MQTT telemetry connected" : "Synthetic in-process telemetry", h("br"), "Model validation MAE: " + data.mae + " h"))),
+        h("main", {className:"main"},
+          h("header", {className:"topbar"},
+            h("div", {className:"crumb"}, "Manufacturing / ", h("b", null, "Plant overview")),
+            h("div", {className:"top-right"}, h("span", null, h("i", {className:"live-dot"}), "LIVE"), h("span", {className:"source-label"}, data.mqtt ? "MQTT stream" : "Simulator stream"), h("span", {className:"avatar"}, "OP"))),
+          h("div", {className:"content"},
+            h("div", {className:"page-heading"},
+              h("div", null, h("h1", null, "Plant overview"), h("p", {className:"subtitle"}, "Monitor asset health, anticipate failures, and safely explore operating scenarios.")),
+              h("div", {className:"heading-actions"}, h("a", {className:"button", href:"/api/report.csv", style:{textDecoration:"none"}}, "↓  Export report"))),
+            h(Notice, {notice:error ? {type:"error", message:"Live connection issue: " + error} : notice}),
+            h("div", {className:"kpis"},
+              h(Kpi, {label:"Monitored assets", value:machines.length, foot:"Virtual replicas synchronized", icon:"◉"}),
+              h(Kpi, {label:"Average asset health", value:averageHealth + "%", foot:"Across all monitored machines", icon:"↗"}),
+              h(Kpi, {label:"Assets needing attention", value:attention, foot:"Warning, critical, or failed", icon:"⚠"}),
+              h(Kpi, {label:"Simulated production", value:totalOutput.toLocaleString(), foot:"Estimated cumulative output units", icon:"▥"})),
+            h("div", {className:"grid-main"},
+              h("section", {className:"panel"},
+                h("div", {className:"panel-head"}, h("div", null, h("h2", null, "Asset fleet"), h("p", {className:"panel-sub"}, "Select an asset to inspect its live digital twin"))),
+                h(Assets, {machines, selected:machine.id, onSelect:setSelected})),
+              h("section", {className:"panel"},
+                h("div", {className:"panel-head"}, h("div", null, h("h2", null, "Plant snapshot"), h("p", {className:"panel-sub"}, "Operational summary · this session"))),
+                h("div", {className:"sensor-list"},
+                  h("div", {className:"sensor-row"}, h("span", null, "Total simulated run hours"), h("strong", null, totalHours.toLocaleString() + " h")),
+                  h("div", {className:"sensor-row"}, h("span", null, "Total recorded downtime"), h("strong", null, machines.reduce((sum, item) => sum + item.downtime, 0).toLocaleString() + " h")),
+                  h("div", {className:"sensor-row"}, h("span", null, "Maintenance interventions"), h("strong", null, machines.reduce((sum, item) => sum + item.services, 0))),
+                  h("div", {className:"sensor-row"}, h("span", null, "Data source"), h("strong", null, data.mqtt ? "MQTT broker" : "Synthetic simulator")),
+                  h("div", {className:"sensor-row"}, h("span", null, "Simulation rate"), h("strong", null, "1 tick / second")),
+                  h("div", {className:"advice"}, h("strong", null, "Prediction context"), "RUL is capped at 500 h. Risk estimates use the fraction of model trees predicting failure within 48 h."))),
+            h("div", {id:"equipment"}, h(EquipmentDetail, {machine, onService:() => service(machine), busy:servicing})),
+            h("div", {className:"split-panels", id:"workbench"},
+              h(WhatIf, {machine, setNotice}),
+              h("section", {className:"panel"},
+                h("div", {className:"panel-head"}, h("div", null, h("h2", null, "Predictive maintenance"), h("p", {className:"panel-sub"}, "Model-supported condition summary for the selected asset"))),
+                h("div", {className:"sensor-list"},
+                  h("div", {className:"sensor-row"}, h("span", null, "Current condition"), h(Badge, {status:machine.status})),
+                  h("div", {className:"sensor-row"}, h("span", null, "Estimated remaining useful life"), h("strong", null, machine.rul + " operating hours")),
+                  h("div", {className:"sensor-row"}, h("span", null, "Model's 48-hour risk estimate"), h("strong", null, machine.risk + "%")),
+                  h("div", {className:"sensor-row"}, h("span", null, "Maintenance completed"), h("strong", null, machine.services + (machine.services === 1 ? " time" : " times"))),
+                  h("div", {className:"advice"}, h("strong", null, "Maintenance guidance"), machine.advice),
+                  h("p", {className:"result-caption"}, "Demonstration estimates from synthetic run-to-failure data; validate against plant data before operational use.")))),
+            h("div", {id:"reports"}, h(Analytics, {machines})),
+            h("div", {className:"footer"}, "ForgeTwin · AI-driven digital twin demonstration · Synthetic data · Session metrics reset when the server restarts")))));
+    }
+    ReactDOM.createRoot(document.getElementById("root")).render(h(App));
+  </script>
+</body>
+</html>
